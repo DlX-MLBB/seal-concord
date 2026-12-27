@@ -16,6 +16,11 @@ FlClash（Concord 内核）订阅覆写脚本，单文件、不分平台。
 - **FCM 默认走代理**：推送组 `default-selected` 为「默认代理」，直连仍可手动切回。
 - **单文件不分平台**：手机与电脑同一份脚本，不做省电分档（log info、进程匹配 strict、NTP 保持上游）。
 - MATCH 后 `NETWORK,UDP,REJECT` 兜底保留：不支持 UDP 的节点上语音 / 游戏 UDP 会被拒，换防流量直连泄漏真实 IP。
+- **畸形输入降级告警**：坏节点、fake-ip-filter 非字符串条目、非映射的 `proxy-providers`、引用不存在 rule-set 的规则一律忽略并打 `[SEAL]` 告警汇总，不拖死整份配置；订阅只有 `proxy-providers` 时仍明确报错不支持（思路借 [skullvek/Mihomo-RouteKit](https://github.com/skullvek/Mihomo-RouteKit)，自实现）。
+- **fake-ip-filter 合并与补漏**：合并订阅自带 blacklist 条目并去重，whitelist / rule 模式语义相反不继承；内联补 APNs、VoWiFi（`+.3gppnetwork.org`）、STUN/TURN、连通性探测、反向解析等条目（借 [Chunlion/Clash_Rule-Set](https://github.com/Chunlion/Clash_Rule-Set)，MIT，逐条核对）。
+- **关键域名防误杀**（借 [wchiway/mihomo-proxy](https://github.com/wchiway/mihomo-proxy)，MIT）：`connectivitycheck.gstatic.com` / `fonts.googleapis.com` 在 cn 直连之前走 Google 组；`cloudflareinsights.com` 前置直连防广告集误杀；腾讯游戏 / WeGame 窄后缀（`igame.qq.com`、`tgp.qq.com`、`wegame.com.cn`、`wegame.com`）直连且豁免 fake-ip；Turnstile（`challenges.cloudflare.com`）刻意不加规则、跟随主站路由保持 IP 一致。
+- **ChatGPT Voice 正向路由**（借 [powerfullz/override-rules](https://github.com/powerfullz/override-rules)，MIT）：`turn.livekit.cloud` 走 AI 组；通用 UDP 3478 不整端口劫持，避免误伤 FaceTime / Teams / Tailscale，纯 IP 的 TURN 连接仍由 MATCH 与尾部 UDP 守卫兜底，节点须支持 UDP。
+- **游戏下载直连开关**（借 [KuGouGo/Rules](https://github.com/KuGouGo/Rules)，MIT，只借 games-download 这一集）：脚本内开关 `游戏下载直连` 默认关，关时不生成该 provider / 规则；开启后游戏下载域名直连跑满宽带。注意开关在脚本内，按 URL 更新脚本会回退为默认关，要开启请改本地副本。
 
 ## 导入方法
 

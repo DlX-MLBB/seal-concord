@@ -18,7 +18,18 @@
  *    proxy-providers 型订阅明确报错不支持；
  * 6. AI 规则前置于 Google 之前、补全量 cn 直连（google.cn/googleapis.cn 例外
  *    走 Google）、所有 IP 类规则加 no-resolve；
- * 7. FCM 默认走默认代理（上游默认直连）。
+ * 7. FCM 默认走默认代理（上游默认直连）；
+ * 8. 畸形输入降级告警（坏节点/fake-ip 非字符串/非映射 proxy-providers/
+ *    引用不存在的 rule-set 一律忽略并打 [SEAL] 告警汇总，不拖死整份配置；
+ *    思路借 skullvek/Mihomo-RouteKit，无许可文件故自实现未抄代码）；
+ * 9. fake-ip-filter 合并订阅 blacklist 条目并去重，whitelist/rule 模式不继承；
+ *    内联补漏条目借 Chunlion/Clash_Rule-Set（MIT）extra 集逐条核对；
+ * 10. 关键域名防误杀（借 wchiway/mihomo-proxy，MIT）：connectivitycheck/
+ *     fonts 不被 cn 直连抢走、cloudflareinsights 前置直连、腾讯游戏窄后缀直连
+ *     且豁免 fake-ip；Turnstile 不加规则、跟随主站路由保持 IP 一致；
+ * 11. ChatGPT Voice 的 TURN 域名正向路由到 AI 组（借 powerfullz/override-rules，
+ *     MIT）；通用 UDP 3478 不整端口劫持到 AI，避免误伤 FaceTime/Teams/Tailscale；
+ * 12. games-download 游戏下载直连集默认关开关（借 KuGouGo/Rules，MIT，只借这一集）。
  */
 
 // --- 静态配置区域 ---
@@ -81,6 +92,7 @@ const ruleOptionsEnable = {
   代理IPV4优先: false, // 是否将订阅节点统一为 IPv4 优先（与“代理IPV6优先”同时开启时不生效）
   代理IPV6优先: false, // 是否将订阅节点统一为 IPv6 优先（与“代理IPV4优先”同时开启时不生效）
   链式代理: false, // 是否启用链式代理（自定义节点作为落地节点，经“链式中转”策略组中转）
+  游戏下载直连: false, // 是否启用 games-download 集直连（KuGouGo/Rules，MIT；默认关，按 URL 更新脚本会回退为关，要开请改本地副本）
 };
 
 // 定义前置规则
@@ -108,6 +120,117 @@ const googleCnExceptionRules = [
   'DOMAIN-SUFFIX,google.cn,Google',
   'DOMAIN-SUFFIX,googleapis.cn,Google',
 ];
+
+// 优化（降级告警，思路借 skullvek/Mihomo-RouteKit）：畸形输入只忽略并汇总告警，
+// 不抛错拖死整份配置；正常输入不打任何告警。
+function sealWarn(message) {
+  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn(`[SEAL] ${message}`);
+  }
+}
+
+/**
+ * 规则引用了不存在的 rule-set 时忽略该条并告警（借 skullvek 降级思路自实现）；
+ * 含 AND/OR/NOT 嵌套引用的规则只要有一处引用缺失即整条忽略。
+ */
+function sanitizeRuleSetRefs(rules, providers) {
+  const dropped = [];
+  const kept = rules.filter((rule) => {
+    const text = String(rule);
+    const refPattern = /RULE-SET,([A-Za-z0-9_@!-]+)/g;
+    let match;
+    while ((match = refPattern.exec(text)) !== null) {
+      if (!Object.prototype.hasOwnProperty.call(providers, match[1])) {
+        dropped.push(text);
+        return false;
+      }
+    }
+    return true;
+  });
+  if (dropped.length > 0) {
+    sealWarn(`忽略 ${dropped.length} 条引用不存在 rule-set 的规则：${dropped.join(' | ')}`);
+  }
+  return kept;
+}
+
+// fake-ip-filter 内联补漏（借 Chunlion/Clash_Rule-Set，MIT，rules/fakeip-filter-extra.yaml
+// 逐条核对；bett-rules 的 fakeip_filter 为 .mrs 二进制无法全量求差，重复条目无害）。
+// 未借：国内远控打洞条目（toDesk/向日葵/UU 远程等），与本机场景无关、宁缺毋滥。
+const extraFakeIpFilter = [
+  // FCM / Google Play 预配（mtalk 长连接已由 googlefcm 集覆盖）
+  'android.apis.google.com',
+  'device-provisioning.googleapis.com',
+  'firebaseinstallations.googleapis.com',
+  'fcm.googleapis.com',
+  'fcm-xmpp.googleapis.com',
+  'iid.googleapis.com',
+  'lh3.googleusercontent.com',
+  'time-ios.apple.com',
+  // 后缀类：APNs、局域网、反向解析、连通性探测、时间同步、Tailscale
+  '+.push.apple.com',
+  '+.lan',
+  '+.local',
+  '+.home.arpa',
+  '+.in-addr.arpa',
+  '+.ip6.arpa',
+  '+.ntp.org',
+  '+.msftconnecttest.com',
+  '+.msftncsi.com',
+  '+.ts.net',
+  // VoWiFi：ePDG 网关在 pub.3gppnetwork.org 下，后缀覆盖免穷举 MCC/MNC
+  '+.3gppnetwork.org',
+  // STUN/TURN 打洞（Chunlion 的 stun.*/turn.* 形态展开为内联通配写法）
+  'stun.*',
+  '*.stun.*',
+  'stun.*.*',
+  '*.stun.*.*',
+  'turn.*',
+  '*.turn.*',
+  'turn.*.*',
+  '*.turn.*.*',
+  // 腾讯游戏/WeGame 豁免 fake-ip（借 wchiway/mihomo-proxy，MIT，窄后缀）
+  '+.igame.qq.com',
+  '+.tgp.qq.com',
+  '+.wegame.com.cn',
+  '+.wegame.com',
+];
+
+// 前置直连（须在 AdBlock 之前，借 wchiway/mihomo-proxy，MIT）：
+// cloudflareinsights 为 Cloudflare Analytics，常被广告集误杀；
+// 腾讯游戏/WeGame 登录校验需真实出口，窄后缀直连、不用整个 qq.com。
+const frontDirectRules = [
+  'DOMAIN-SUFFIX,cloudflareinsights.com,DIRECT',
+  'DOMAIN-SUFFIX,igame.qq.com,直连',
+  'DOMAIN-SUFFIX,tgp.qq.com,直连',
+  'DOMAIN-SUFFIX,wegame.com.cn,直连',
+  'DOMAIN-SUFFIX,wegame.com,直连',
+];
+
+// 全球关键域名防误杀（借 wchiway，MIT）：connectivitycheck/fonts 混在 google-cn
+// 类列表里时会被 cn 直连抢走、国内 CDN 已失效，须在 cn 直连之前走 Google 组。
+const criticalGoogleRules = [
+  'DOMAIN,connectivitycheck.gstatic.com,Google',
+  'DOMAIN,fonts.googleapis.com,Google',
+];
+// Turnstile（challenges.cloudflare.com）刻意不加规则：跟随主站路由，
+// 校验 IP 与主站一致才不触发风控（借 wchiway 的取舍）。
+
+// ChatGPT Voice 的 TURN 中继正向路由到 AI 组（借 powerfullz/override-rules，MIT；
+// turn.livekit.cloud 为其语音中继域名，见 OpenClash issue #3900 实测记录）。
+// 通用 UDP 3478 不整端口劫持：FaceTime/Teams/Tailscale 同端口，强行走 AI
+// 只会加延迟与误伤；纯 IP 的 TURN 连接无域名可识别，仍由 MATCH 与尾部
+// NETWORK,UDP,REJECT 守卫兜底，节点须支持 UDP 否则语音会被拒。
+const aiVoiceRules = ['DOMAIN-SUFFIX,turn.livekit.cloud,AI'];
+
+// games-download 集（KuGouGo/Rules，MIT，mihomo 分支 .mrs，2026-12-28 实测可达）
+const gamesDownloadProvider = {
+  type: 'http',
+  behavior: 'domain',
+  format: 'mrs',
+  interval: 86400,
+  url: 'https://raw.githubusercontent.com/KuGouGo/Rules/mihomo/domain/games-download.mrs',
+  path: './ruleset/games-download.mrs',
+};
 
 // 此处添加自定义节点，填入下方[]内（可选，留空则不生成自定义节点组；启用“链式代理”时必填）
 // 自定义节点不参与节点过滤、hosts 改写及 DNS 域名处理；与已有节点（标准化后）重名时自动添加“自建-”前缀
@@ -918,20 +1041,32 @@ function filterAndNormalizeProxies(config) {
   const filterNonRegionProxiesEnabled = ruleOptionsEnable.过滤非地区节点;
 
   const cfg = config && typeof config === 'object' ? config : {};
+  if (cfg.proxies !== undefined && !Array.isArray(cfg.proxies)) {
+    sealWarn('订阅 proxies 字段不是数组，已按空节点列表处理');
+  }
   const originalProxies = Array.isArray(cfg.proxies) ? cfg.proxies : [];
 
-  if (
-    originalProxies.length === 0 &&
-    cfg['proxy-providers'] &&
-    typeof cfg['proxy-providers'] === 'object' &&
-    Object.keys(cfg['proxy-providers']).length > 0
-  ) {
-    throw new Error('不支持 proxy-providers 型订阅：本脚本只能覆写带 proxies 节点列表的订阅，请换用机场的完整配置文件');
+  const proxyProviders = cfg['proxy-providers'];
+  if (proxyProviders !== undefined && (typeof proxyProviders !== 'object' || proxyProviders === null || Array.isArray(proxyProviders))) {
+    sealWarn('订阅 proxy-providers 字段不是映射，已忽略');
+  } else if (proxyProviders && Object.keys(proxyProviders).length > 0) {
+    if (originalProxies.length === 0) {
+      throw new Error('不支持 proxy-providers 型订阅：本脚本只能覆写带 proxies 节点列表的订阅，请换用机场的完整配置文件');
+    }
+    sealWarn(`订阅含 ${Object.keys(proxyProviders).length} 个 proxy-providers，本脚本不展开、已忽略（proxies 节点照常使用）`);
   }
 
+  let malformedProxyCount = 0;
+
   const filteredRawProxies = originalProxies.filter((proxy) => {
-    if (!proxy || typeof proxy !== 'object' || Array.isArray(proxy)) return false;
-    if (typeof proxy.name !== 'string' || proxy.name.trim().length === 0) return false;
+    if (!proxy || typeof proxy !== 'object' || Array.isArray(proxy)) {
+      malformedProxyCount++;
+      return false;
+    }
+    if (typeof proxy.name !== 'string' || proxy.name.trim().length === 0) {
+      malformedProxyCount++;
+      return false;
+    }
 
     const type = String(proxy.type ?? '').toLowerCase();
     if (type === 'direct' || type === 'reject' || type === 'rematch' || type === 'tailscale' || type === 'dns')
@@ -953,6 +1088,10 @@ function filterAndNormalizeProxies(config) {
 
     return isRegionProxy || !excludeFilter.test(matchableName);
   });
+
+  if (malformedProxyCount > 0) {
+    sealWarn(`忽略 ${malformedProxyCount} 个畸形节点条目（null/非对象/无名/空名/非字符串名）`);
+  }
 
   const renameMap = new Map();
   const normalizedProxies = [];
@@ -2359,8 +2498,32 @@ function buildDnsAndHostsConfig(config, filteredProxies) {
     matchedPolicyDomains.every((domain) => proxyDomains.has(domain.toLowerCase()));
   const proxyServerPolicy = allProxyDomainsCovered ? simplifyDomainPolicy(nodeDomainPolicies) : nodeDomainPolicies;
 
-  const originalFakeIpFilter = toNonEmptyList(originalDnsConfig['fake-ip-filter']);
-  const proxyFakeIpFilter = originalFakeIpFilter.filter((pattern) => matchProxyDomain(pattern));
+  // 优化：合并订阅自带 fake-ip-filter。mihomo 语义（MetaCubeX DNS 文档实查）：
+  // blacklist（默认）= 命中条目返回真实 IP，与本脚本一致，可继承并去重；
+  // whitelist = 只有命中才返回 fake-ip、rule = 条目为路由规则，语义相反，
+  // 继承会错套，故不继承并告警；未知模式同样不继承。
+  const rawFakeIpFilter = toNonEmptyList(originalDnsConfig['fake-ip-filter']);
+  const fakeIpFilterMode = String(originalDnsConfig['fake-ip-filter-mode'] ?? 'blacklist').trim().toLowerCase();
+  const stringFakeIpFilter = rawFakeIpFilter.filter((pattern) => typeof pattern === 'string' && pattern.trim() !== '');
+  if (stringFakeIpFilter.length !== rawFakeIpFilter.length) {
+    sealWarn(`忽略 ${rawFakeIpFilter.length - stringFakeIpFilter.length} 个非字符串 fake-ip-filter 条目`);
+  }
+  let inheritedFakeIpFilter = [];
+  if (fakeIpFilterMode === 'blacklist' || fakeIpFilterMode === '') {
+    inheritedFakeIpFilter = stringFakeIpFilter.map((pattern) => pattern.trim());
+  } else if (stringFakeIpFilter.length > 0) {
+    sealWarn(`订阅 fake-ip-filter-mode=${fakeIpFilterMode} 与本脚本 blacklist 语义不同，未继承其 ${stringFakeIpFilter.length} 个条目`);
+  }
+  const mergedFakeIpFilter = [
+    ...new Set([
+      'rule-set:private',
+      'rule-set:fakeip_filter',
+      'rule-set:cn',
+      ...(minimalModeEnabled ? [] : ruleOptionsEnable['FCM'] ? ['rule-set:googlefcm'] : []),
+      ...extraFakeIpFilter,
+      ...inheritedFakeIpFilter,
+    ]),
+  ];
 
   const dns = {
     enable: true,
@@ -2375,13 +2538,8 @@ function buildDnsAndHostsConfig(config, filteredProxies) {
     'enhanced-mode': 'fake-ip',
     'fake-ip-range': '198.18.0.1/15',
     'fake-ip-range6': '2001:2::1/48',
-    'fake-ip-filter': [
-      'rule-set:private',
-      'rule-set:fakeip_filter',
-      'rule-set:cn',
-      ...(minimalModeEnabled ? [] : ruleOptionsEnable['FCM'] ? ['rule-set:googlefcm'] : []),
-      ...proxyFakeIpFilter,
-    ],
+    'fake-ip-filter-mode': 'blacklist',
+    'fake-ip-filter': mergedFakeIpFilter,
     'default-nameserver': defaultDns,
     'proxy-server-nameserver': proxyServerDns,
     ...(Object.keys(proxyServerPolicy).length > 0 && {
@@ -2441,32 +2599,62 @@ function main(config) {
     directGroup,
   } = buildFunctionalGroups(filteredProxies, generatedNodeGroups, { customProxyNames, customNodeGroup });
 
+  if (ruleOptionsEnable.游戏下载直连) {
+    finalRuleProviders['games_download'] = gamesDownloadProvider;
+  }
+
   const { dns, hosts, proxies: mappedProxies } = buildDnsAndHostsConfig(config, filteredProxies);
+
+  // 降级：fake-ip-filter / nameserver-policy 引用的 rule-set 不存在时剔除并告警
+  dns['fake-ip-filter'] = dns['fake-ip-filter'].filter((entry) => {
+    const ref = /^rule-set:(.+)$/.exec(entry);
+    if (ref && !Object.prototype.hasOwnProperty.call(finalRuleProviders, ref[1])) {
+      sealWarn(`忽略 fake-ip-filter 中引用不存在 rule-set 的条目：${entry}`);
+      return false;
+    }
+    return true;
+  });
+  for (const key of Object.keys(dns['nameserver-policy'])) {
+    const ref = /^rule-set:(.+)$/.exec(key);
+    if (ref && !Object.prototype.hasOwnProperty.call(finalRuleProviders, ref[1])) {
+      sealWarn(`忽略 nameserver-policy 中引用不存在 rule-set 的条目：${key}`);
+      delete dns['nameserver-policy'][key];
+    }
+  }
 
   newConfig['dns'] = dns;
   newConfig['hosts'] = hosts;
 
-  newConfig['rules'] = [
-    ...priorityRules,
-    // Google 中国域名例外须在 cn 直连（prefixRules 内）之前；极简模式无 Google 组则走默认代理
-    ...(ruleOptionsEnable.极简国内外分流模式
-      ? googleCnExceptionRules.map((rule) => rule.replace(/,Google$/, ',默认代理'))
-      : ruleOptionsEnable.Google
-        ? googleCnExceptionRules
-        : []),
-    ...prefixRules,
-    ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuicRules : []),
-    ...aiRules,
-    ...functionalRules,
+  newConfig['rules'] = sanitizeRuleSetRefs(
+    [
+      // 前置直连须在 AdBlock（priorityRules）之前防误杀
+      ...frontDirectRules,
+      ...priorityRules,
+      // Google 中国域名例外与全球关键域名须在 cn 直连（prefixRules 内）之前；
+      // 极简模式或 Google 组禁用时走默认代理，避免规则指向不存在的策略组
+      ...(ruleOptionsEnable.极简国内外分流模式 || !ruleOptionsEnable.Google
+        ? [...googleCnExceptionRules, ...criticalGoogleRules].map((rule) => rule.replace(/,Google$/, ',默认代理'))
+        : [...googleCnExceptionRules, ...criticalGoogleRules]),
+      ...prefixRules,
+      ...(ruleOptionsEnable.游戏下载直连 ? ['RULE-SET,games_download,直连'] : []),
+      ...(ruleOptionsEnable.屏蔽代理QUIC流量 ? blockForeignQuicRules : []),
+      // ChatGPT Voice TURN 在 AI 规则之前正向路由；AI 组禁用/极简模式走默认代理
+      ...(ruleOptionsEnable.极简国内外分流模式 || !ruleOptionsEnable.AI
+        ? aiVoiceRules.map((rule) => rule.replace(/,AI$/, ',默认代理'))
+        : aiVoiceRules),
+      ...aiRules,
+      ...functionalRules,
     'RULE-SET,geolocation-!cn,默认代理',
     // 优化：尾部 IP 类规则加 no-resolve，避免为域名连接触发本地解析；
     // 上游尾部 private_ip 与 prefixRules 中已带 no-resolve 的同名规则完全重复，一并去掉
     'RULE-SET,cn_ip,直连,no-resolve',
     ...functionalIpRules,
-    `MATCH,${ruleOptionsEnable.极简国内外分流模式 ? '默认代理' : '漏网之鱼'}`,
-    // 当代理 UDP 流量没有匹配上支持 UDP 的节点时，会继续往 MATCH 后面匹配，内核默认行为是 DIRECT，此处做拒绝处理
-    'NETWORK,UDP,REJECT',
-  ];
+      `MATCH,${ruleOptionsEnable.极简国内外分流模式 ? '默认代理' : '漏网之鱼'}`,
+      // 当代理 UDP 流量没有匹配上支持 UDP 的节点时，会继续往 MATCH 后面匹配，内核默认行为是 DIRECT，此处做拒绝处理
+      'NETWORK,UDP,REJECT',
+    ],
+    finalRuleProviders,
+  );
 
   newConfig['mixed-port'] = 7890;
   // 优化：关闭局域网开放代理（上游 allow-lan=true + bind '*' + 无认证，
