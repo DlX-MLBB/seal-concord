@@ -29,7 +29,12 @@
  *     且豁免 fake-ip；Turnstile 不加规则、跟随主站路由保持 IP 一致；
  * 11. ChatGPT Voice 的 TURN 域名正向路由到 AI 组（借 powerfullz/override-rules，
  *     MIT）；通用 UDP 3478 不整端口劫持到 AI，避免误伤 FaceTime/Teams/Tailscale；
- * 12. games-download 游戏下载直连集默认关开关（借 KuGouGo/Rules，MIT，只借这一集）。
+ * 12. games-download 游戏下载直连集默认关开关（借 KuGouGo/Rules，MIT，只借这一集）；
+ * 13. 2026-12-30 同步上游四处（至 3070d65）：dialer-proxy 加固（trim/自引用与
+ *     无效引用清理、未启用链式代理时删自定义节点 dialer-proxy，异常按降级告警
+ *     不抛错）、低倍率正则收紧（x0 后仅空白/结尾、移除「下载」关键词）、
+ *     Emby 进程规则 10 条、新增 Cloudflare 与英/法/加/澳/俄/印/马来西亚组
+ *     （默认关；Reddit/Line/PikPak/Crypto/PayPal/EHentai/Patreon 默认不变）。
  */
 
 // --- 静态配置区域 ---
@@ -63,6 +68,7 @@ const ruleOptionsEnable = {
   Emby: true, // Emby媒体服务
   PikPak: true, // PikPak网盘服务
   Spotify: true, // Spotify音乐服务
+  Cloudflare: false, // Cloudflare服务（2026-12-30 同步上游 26bd52c，默认关）
   Crypto: true, // 加密货币相关服务
   PayPal: true, // PayPal支付服务
   Patreon: true, // Patreon创作者赞助平台
@@ -76,6 +82,13 @@ const ruleOptionsEnable = {
   新加坡: true, // 新加坡节点策略组
   台湾: true, // 台湾节点策略组
   韩国: false, // 韩国节点策略组
+  英国: false, // 英国节点策略组（2026-12-30 同步上游 26bd52c，默认关）
+  法国: false, // 法国节点策略组（同上）
+  加拿大: false, // 加拿大节点策略组（同上）
+  澳大利亚: false, // 澳大利亚节点策略组（同上）
+  俄罗斯: false, // 俄罗斯节点策略组（同上）
+  印度: false, // 印度节点策略组（同上）
+  马来西亚: false, // 马来西亚节点策略组（同上）
   低倍率节点: true, // 低倍率节点策略组
   高倍率节点: true, // 高倍率节点策略组
   家宽节点: true, // 家宽节点策略组
@@ -350,12 +363,65 @@ const nodeGroupDefinitions = [
     regex: /🇰🇷|韩国|南韩|首尔|釜山|(?<![A-Za-z])(?:KR|KOR)(?![A-Za-z])|korea|seoul/i,
     icon: `${iconBaseUrl}Korea.svg`,
   },
+  // 2026-12-30 同步上游 26bd52c 新增地区组（默认关，开关见 ruleOptionsEnable）
+  {
+    name: '英国',
+    type: 'region',
+    flag: '🇬🇧',
+    regex: /🇬🇧|英国|伦敦|曼彻斯特|(?<![A-Za-z])(?:UK|GB)(?![A-Za-z])|united\s*kingdom|britain|england|london/i,
+    icon: `${iconBaseUrl}UnitedKingdom.svg`,
+  },
+  {
+    name: '法国',
+    type: 'region',
+    flag: '🇫🇷',
+    regex: /🇫🇷|法国|巴黎|马赛|(?<![A-Za-z])FR(?![A-Za-z])|france|paris/i,
+    icon: `${iconBaseUrl}France.svg`,
+  },
+  {
+    name: '加拿大',
+    type: 'region',
+    flag: '🇨🇦',
+    regex: /🇨🇦|加拿大|多伦多|温哥华|蒙特利尔|(?<![A-Za-z])CA(?![A-Za-z])|canada|toronto|vancouver|montreal/i,
+    icon: `${iconBaseUrl}Canada.svg`,
+  },
+  {
+    name: '澳大利亚',
+    type: 'region',
+    flag: '🇦🇺',
+    regex:
+      /🇦🇺|澳大利亚|澳洲|悉尼|墨尔本|布里斯班|珀斯|(?<![A-Za-z])AUS?(?![A-Za-z])|australia|sydney|melbourne|brisbane|perth/i,
+    icon: `${iconBaseUrl}Australia.svg`,
+  },
+  {
+    name: '俄罗斯',
+    type: 'region',
+    flag: '🇷🇺',
+    regex: /🇷🇺|俄罗斯|俄国|莫斯科|圣彼得堡|(?<![A-Za-z])(?:RU|RUS)(?![A-Za-z])|russia|moscow/i,
+    icon: `${iconBaseUrl}Russia.svg`,
+  },
+  {
+    name: '印度',
+    type: 'region',
+    flag: '🇮🇳',
+    regex: /🇮🇳|印度|孟买|新德里|班加罗尔|(?<![A-Za-z])(?:IN|IND)(?![A-Za-z])|india|mumbai|delhi|bangalore/i,
+    icon: `${iconBaseUrl}India.svg`,
+  },
+  {
+    name: '马来西亚',
+    type: 'region',
+    flag: '🇲🇾',
+    regex: /🇲🇾|马来西亚|吉隆坡|(?<![A-Za-z])MYS(?![A-Za-z])|malaysia|kuala\s*lumpur/i,
+    icon: `${iconBaseUrl}Malaysia.svg`,
+  },
 
   {
     name: lowRateGroupName,
     type: 'rate',
+    // 2026-12-30 同步上游收紧：x0 后仅空白/结尾才算低倍率（x01 不再误判），
+    // 移除「下载」关键词；「实验性」保留，与上游新版一致
     regex:
-      /^(?!.*(?:剩|期)).*(?:(?<![\d.])0(\.[0-5]|[*×✕✖⨯⨉x倍]))|(?:[*×✕✖⨯⨉x]0(?!\.))|^(?!.*(?:客户端|软件)).*下载|低倍|实验性|(?<![A-Za-z])free(?![A-Za-z])/i,
+      /^(?!.*(?:剩|期)).*(?:(?<![\d.])0(\.[0-5]|[*×✕✖⨯⨉x倍]))|(?:[*×✕✖⨯⨉x]0(?:\s|$))|低倍|实验性|(?<![A-Za-z])free(?![A-Za-z])/i,
     icon: `${iconBaseUrl}Available.svg`,
   },
   {
@@ -784,7 +850,20 @@ const serviceConfigs = [
       },
     },
     icon: `${iconBaseUrl}Emby.svg`,
-    rules: ['RULE-SET,emby,Emby'],
+    // 2026-12-30 同步上游 3070d65：Emby 客户端进程规则（8 安卓包名 + 2 Windows exe）
+    rules: [
+      'PROCESS-NAME,com.mountains.hills,Emby',
+      'PROCESS-NAME,com.hamhub.app,Emby',
+      'PROCESS-NAME,com.oumi.utility.media.hub,Emby',
+      'PROCESS-NAME,com.feifeiduck.capyplayer,Emby',
+      'PROCESS-NAME,com.attempt.afusekt,Emby',
+      'PROCESS-NAME,com.hush.yamby,Emby',
+      'PROCESS-NAME,com.railux.mobile,Emby',
+      'PROCESS-NAME,com.yumilo.player,Emby',
+      'PROCESS-NAME,HillsLite.exe,Emby',
+      'PROCESS-NAME,HillsPlayer.exe,Emby',
+      'RULE-SET,emby,Emby',
+    ],
   },
   {
     name: 'PikPak',
@@ -819,6 +898,20 @@ const serviceConfigs = [
     icon: `${iconBaseUrl}Spotify.svg`,
     rules: ['RULE-SET,spotify,Spotify'],
     ipRules: ['RULE-SET,spotify_ip,Spotify,no-resolve'],
+  },
+  {
+    // 2026-12-30 同步上游 26bd52c 新增，默认关（开关见 ruleOptionsEnable）
+    name: 'Cloudflare',
+    baseOption: selectBaseOption,
+    providers: {
+      cloudflare: {
+        ...domainRuleProviderBase,
+        url: `${ruleSetBaseUrl}geosite/cloudflare.mrs`,
+        path: './ruleset/cloudflare.mrs',
+      },
+    },
+    icon: `${iconBaseUrl}Cloudflare.svg`,
+    rules: ['RULE-SET,cloudflare,Cloudflare'],
   },
   {
     name: 'Crypto',
@@ -969,24 +1062,31 @@ function normalizeProxyName(proxy) {
 }
 
 /**
- * 修复 dialer-proxy 引用：目标被重命名则更新，被移除或不存在则删除引用
+ * 修复 dialer-proxy 引用（2026-12-30 同步上游 538f990/2c41cb8/684c48b 加固）：
+ * 目标 trim 后被重命名则更新；为空、非字符串、被移除、不存在或指向自身
+ * （含改名后指向自身）则删除引用并打 [SEAL] 告警，不抛错。
  *
  * @param {object} proxy 代理节点配置对象
  * @param {Map<string, string>} renameMap 旧名称到标准化后新名称的映射
  * @param {Set<string>} normalizedProxyNames 标准化后仍保留的节点名称集合
  */
 function fixDialerProxy(proxy, renameMap, normalizedProxyNames) {
-  const target = proxy['dialer-proxy'];
-  if (!target) return proxy;
+  const rawTarget = proxy['dialer-proxy'];
+  if (rawTarget === undefined) return proxy;
 
-  if (renameMap.has(target)) {
-    return { ...proxy, 'dialer-proxy': renameMap.get(target) };
+  if (typeof rawTarget === 'string') {
+    const target = rawTarget.trim();
+    if (target.length > 0) {
+      const mapped = renameMap.get(target) ?? renameMap.get(rawTarget);
+      const resolved = mapped ?? target;
+      if ((mapped !== undefined || normalizedProxyNames.has(target)) && resolved !== proxy.name) {
+        if (mapped === undefined && target === rawTarget) return proxy;
+        return { ...proxy, 'dialer-proxy': resolved };
+      }
+    }
   }
 
-  if (normalizedProxyNames.has(target)) {
-    return proxy;
-  }
-
+  sealWarn(`节点「${proxy.name}」的 dialer-proxy 引用无效（为空/非字符串/不存在/指向自身），已移除`);
   const copy = { ...proxy };
   delete copy['dialer-proxy'];
   return copy;
@@ -1227,6 +1327,10 @@ function buildNodeGroups(filteredProxies, customProxies) {
  * 处理自定义节点：标准化名称、与已有节点重名时添加“自建-”前缀、内部去重，
  * 并构建自定义节点组（启用“链式代理”时名为“链式落地”，否则为“自建节点”）。
  * 自定义节点不参与订阅节点过滤，也不参与 hosts 改写及 DNS 域名处理。
+ * 2026-12-30 同步上游加固并按 SEAL 降级风格：缺有效 name/非对象条目忽略并
+ * 打 [SEAL] 告警（上游为抛错，不照搬）；未启用“链式代理”时移除自定义节点的
+ * dialer-proxy（启用时统一指向“链式中转”）；无有效自定义节点时不生成组，
+ * 链式代理按未启用处理并告警，不拖死整份配置。
  *
  * @param {object[]} filteredProxies 过滤并标准化后的订阅节点列表（用于重名判断）
  * @param {object[]} [customProxyList=customProxyConfigs] 自定义节点配置列表，默认取脚本顶部的静态配置
@@ -1234,9 +1338,14 @@ function buildNodeGroups(filteredProxies, customProxies) {
 function buildCustomGroup(filteredProxies, customProxyList = customProxyConfigs) {
   const chainEnabled = ruleOptionsEnable.链式代理;
 
+  if (!Array.isArray(customProxyList)) {
+    sealWarn('自定义节点配置不是数组，已忽略');
+    return { customProxies: [], customProxyNames: [], customNodeGroup: null };
+  }
+
   if (!customProxyList.length) {
     if (chainEnabled) {
-      throw new Error('启用失败，请在脚本中添加自定义节点后尝试');
+      sealWarn('链式代理已启用但未添加自定义节点，已按未启用处理');
     }
     return { customProxies: [], customProxyNames: [], customNodeGroup: null };
   }
@@ -1245,7 +1354,12 @@ function buildCustomGroup(filteredProxies, customProxyList = customProxyConfigs)
   const customPrefix = '自建-';
   const customProxies = [];
 
+  let malformedCustomCount = 0;
   for (const proxy of customProxyList) {
+    if (!proxy || typeof proxy !== 'object' || Array.isArray(proxy) || typeof proxy.name !== 'string' || !proxy.name.trim()) {
+      malformedCustomCount++;
+      continue;
+    }
     const normalized = normalizeProxyName(proxy);
     let name = normalized.name;
     while (usedNames.has(name)) {
@@ -1254,10 +1368,26 @@ function buildCustomGroup(filteredProxies, customProxyList = customProxyConfigs)
     usedNames.add(name);
 
     let customProxy = name === normalized.name ? normalized : { ...normalized, name };
-    if (chainEnabled && customProxy['dialer-proxy'] !== dialerProxyName) {
-      customProxy = { ...customProxy, 'dialer-proxy': dialerProxyName };
+    if (chainEnabled) {
+      if (customProxy['dialer-proxy'] !== dialerProxyName) {
+        customProxy = { ...customProxy, 'dialer-proxy': dialerProxyName };
+      }
+    } else if ('dialer-proxy' in customProxy) {
+      customProxy = { ...customProxy };
+      delete customProxy['dialer-proxy'];
     }
     customProxies.push(customProxy);
+  }
+
+  if (malformedCustomCount > 0) {
+    sealWarn(`忽略 ${malformedCustomCount} 个畸形自定义节点条目（非对象/缺有效 name）`);
+  }
+
+  if (!customProxies.length) {
+    if (chainEnabled) {
+      sealWarn('链式代理已启用但无有效自定义节点，已按未启用处理');
+    }
+    return { customProxies: [], customProxyNames: [], customNodeGroup: null };
   }
 
   const customProxyNames = customProxies.map((p) => p.name);

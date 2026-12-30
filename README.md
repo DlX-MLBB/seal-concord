@@ -22,6 +22,14 @@ FlClash（Concord 内核）订阅覆写脚本，单文件、不分平台。
 - **ChatGPT Voice 正向路由**（借 [powerfullz/override-rules](https://github.com/powerfullz/override-rules)，MIT）：`turn.livekit.cloud` 走 AI 组；通用 UDP 3478 不整端口劫持，避免误伤 FaceTime / Teams / Tailscale，纯 IP 的 TURN 连接仍由 MATCH 与尾部 UDP 守卫兜底，节点须支持 UDP。
 - **游戏下载直连开关**（借 [KuGouGo/Rules](https://github.com/KuGouGo/Rules)，MIT，只借 games-download 这一集）：脚本内开关 `游戏下载直连` 默认关，关时不生成该 provider / 规则；开启后游戏下载域名直连跑满宽带。注意开关在脚本内，按 URL 更新脚本会回退为默认关，要开启请改本地副本。
 
+## 上游同步（2026-12-30，至上游 `3070d65`）
+
+- **dialer-proxy 加固**（上游 `538f990` / `2c41cb8` / `684c48b`）：引用 trim、自引用与无效引用清理、未启用链式代理时删除自定义节点 `dialer-proxy`；自定义节点缺有效 name 按降级告警忽略，不抛错；节点与策略组重名仍加前缀。
+- **低倍率正则收紧**（上游 `538f990` / `cc8ad22`）：x0 后仅空白 / 结尾才算低倍率（x01 不再误判），移除「下载」关键词；「实验性」保留。
+- **Emby 进程规则**（上游 `3070d65`）：新增 8 个安卓包名 + 2 个 Windows exe 的 `PROCESS-NAME` 规则，排在 emby 规则集之前。
+- **新增组**（上游 `26bd52c` 部分）：Cloudflare 与英国 / 法国 / 加拿大 / 澳大利亚 / 俄罗斯 / 印度 / 马来西亚 7 个地区组，默认关（脚本内开关开启后生成，地区组含智能选择）；Reddit / Line / PikPak / Crypto / PayPal / EHentai / Patreon 默认保持启用，不随上游改关。
+- 未同步：上游纯重构 / 标签树压缩 / 开关改名、重名抛错、DNS 策略收拢整段搬入（与 SEAL 加固冲突或无行为收益）。
+
 ## 导入方法
 
 FlClash 中以脚本覆写订阅，脚本直链：
