@@ -2617,35 +2617,53 @@ function buildDnsAndHostsConfig(config, filteredProxies) {
   const proxyDomains = collectProxyDomains(mappedProxies);
   const matchProxyDomain = createDomainMatcher(proxyDomains);
 
-  // 优化：私有 DNS 只保留加密条目。明文私有 DNS 与公共 DNS 一律剔除——
-  // 节点域名可能是只有私有 DNS 能解析的 split-horizon 私有域名，公共 DNS 并发
-  // 返回 NXDOMAIN 抢答会使节点解析失败（已验证过的故障模式），故有加密私有
-  // DNS 时节点域名解析只用它、不混公共；无加密私有 DNS 时回落加密的
-  // proxy-server-nameserver 公共列表。
-  const privateDns = [
-    ...new Set(
-      [...normalizeDnsList(originalDnsConfig['nameserver']), ...normalizeDnsList(proxyServerNameservers)].filter(
-        (dns) => isEncryptedDns(dns) && !shouldFilterDns(dns, listen),
-      ),
-    ),
+  // 优化：私有 DNS 优先只保留加密条目。公共 DNS 一律剔除（shouldFilterDns 的
+  // 公共名单/关键字判定）——节点域名可能是只有私有 DNS 能解析的 split-horizon
+  // 私有域名，公共 DNS 并发返回 NXDOMAIN 抢答会使节点解析失败（已验证过的
+  // 故障模式），故有加密私有 DNS 时节点域名解析只用它、不混公共、明文私有
+  // 一并剔除。无任何加密私有 DNS、但有明文私有 DNS 时自动兜底（2026-12-31
+  // 老刘拍板，不要开关）：明文私有条目只写进 proxy-server-nameserver-policy
+  // 解析节点域名，日常解析列表（nameserver/default/fallback 等）仍全加密；
+  // 代价是节点域名查询走明文，生效时打一条 [SEAL] 告警。无私有 DNS 时回落
+  // 加密的 proxy-server-nameserver 公共列表。proxy-server-nameserver 本身
+  // 不动：节点域名全被 policy 覆盖时内核只问 policy 条目、不与公共并发，
+  // 未覆盖的（自建节点域名等）仍走加密公共列表。
+  const dnsCandidates = [
+    ...normalizeDnsList(originalDnsConfig['nameserver']),
+    ...normalizeDnsList(proxyServerNameservers),
+  ];
+  const isPrivateDns = (dns) => !shouldFilterDns(dns, listen) && parseDnsAddress(dns).host.length > 0;
+  const privateDns = [...new Set(dnsCandidates.filter((dns) => isEncryptedDns(dns) && isPrivateDns(dns)))];
+  const plainPrivateDns = [
+    ...new Set(dnsCandidates.filter((dns) => !isEncryptedDns(dns) && isPrivateDns(dns))),
   ];
 
   const nodeDomainPolicies = {};
   const policyPrivateDns = new Set();
+  const policyPlainPrivateDns = new Set();
+  const plainPolicyEntries = [];
 
   for (const [domain, dns] of policyEntries) {
     if (!matchProxyDomain(domain) || dns == null) continue;
 
-    const dnsList = normalizeDnsList(dns).filter((item) => isEncryptedDns(item) && !shouldFilterDns(item, listen));
-    if (dnsList.length === 0) continue;
+    const dnsList = normalizeDnsList(dns).filter((item) => isEncryptedDns(item) && isPrivateDns(item));
+    if (dnsList.length > 0) {
+      dnsList.forEach((item) => policyPrivateDns.add(item));
+      nodeDomainPolicies[domain] = Array.isArray(dns) ? dnsList : dnsList[0];
+      continue;
+    }
 
-    dnsList.forEach((item) => policyPrivateDns.add(item));
-    nodeDomainPolicies[domain] = Array.isArray(dns) ? dnsList : dnsList[0];
+    // 无加密条目的 policy：先收集明文私有条目，是否启用兜底等全局判定后再定
+    const plainList = normalizeDnsList(dns).filter((item) => !isEncryptedDns(item) && isPrivateDns(item));
+    if (plainList.length > 0) {
+      plainList.forEach((item) => policyPlainPrivateDns.add(item));
+      plainPolicyEntries.push([domain, Array.isArray(dns) ? plainList : plainList[0]]);
+    }
   }
 
   // 节点域名 policy 全覆盖：未被订阅 policy 命中的节点域名（自建节点除外，
-  // 沿用上游「自定义节点不参与 DNS 域名处理」）补上加密私有 DNS；
-  // 订阅只在 policy 里写了私有 DNS 时，用 policy 中收集到的加密条目补齐。
+  // 沿用上游「自定义节点不参与 DNS 域名处理」）补上私有 DNS；
+  // 订阅只在 policy 里写了私有 DNS 时，用 policy 中收集到的条目补齐。
   const effectivePrivateDns = privateDns.length > 0 ? privateDns : [...policyPrivateDns];
   if (effectivePrivateDns.length > 0) {
     const coveredPatterns = Object.keys(nodeDomainPolicies);
@@ -2653,6 +2671,23 @@ function buildDnsAndHostsConfig(config, filteredProxies) {
       if (!coveredPatterns.some((pattern) => matchDomainPattern(pattern, domain))) {
         nodeDomainPolicies[domain] = effectivePrivateDns;
       }
+    }
+  } else {
+    const effectivePlainPrivateDns = plainPrivateDns.length > 0 ? plainPrivateDns : [...policyPlainPrivateDns];
+    if (effectivePlainPrivateDns.length > 0 && proxyDomains.size > 0) {
+      for (const [domain, value] of plainPolicyEntries) {
+        nodeDomainPolicies[domain] = value;
+      }
+      const coveredPatterns = Object.keys(nodeDomainPolicies);
+      for (const domain of proxyDomains) {
+        if (!coveredPatterns.some((pattern) => matchDomainPattern(pattern, domain))) {
+          nodeDomainPolicies[domain] = effectivePlainPrivateDns;
+        }
+      }
+      sealWarn(
+        `已启用明文私有 DNS 兜底（${effectivePlainPrivateDns.join('、')}）：订阅无加密私有 DNS，` +
+          '明文条目仅用于解析节点域名，日常解析仍全加密；节点域名查询将走明文',
+      );
     }
   }
 

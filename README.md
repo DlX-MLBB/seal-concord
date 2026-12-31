@@ -12,8 +12,9 @@
 ## 改动清单
 
 - **关局域网开放代理**：`allow-lan=false`，`bind-address` 绑 `127.0.0.1`（上游为局域网开放无认证代理）。
-- **DNS 全加密并锁定**：国内 / 国外 / default / proxy-server 均只留 DoH/DoT，无明文 DNS；`dns.listen=''`、`append-system=false` 显式写死。
-- **私有 DNS 只留加密、不混公共**：订阅自带私有 DNS 仅保留加密条目，节点域名解析只用私有 DNS（防公共 DNS 的 NXDOMAIN 并发抢答），节点域名 policy 全覆盖。
+- **DNS 全加密并锁定**：国内 / 国外 / default / proxy-server 等日常解析列表均只留 DoH/DoT；`dns.listen=''`、`append-system=false` 显式写死。
+- **私有 DNS 优先加密、不混公共**：订阅自带私有 DNS 有加密条目时只保留加密条目，节点域名解析只用私有 DNS（防公共 DNS 的 NXDOMAIN 并发抢答），节点域名 policy 全覆盖；公共 DNS（114 / 8.8.8.8 / 1.1.1.1 等明文形态）永远剔除。
+- **明文私有 DNS 自动兜底**（2026-12-31）：订阅无任何加密私有 DNS、但有明文私有 DNS 时，明文条目自动保留，但只写进 `proxy-server-nameserver-policy` 解析节点域名，日常解析仍全加密——机场只有明文私有 DNS 且节点域名是私有域名时也能连上。代价是节点域名查询走明文（路上可被看到查询的节点域名）；兜底生效时脚本打一条 `[SEAL]` 告警（FlClash 看仪表盘告警预览），有加密私有 DNS 或无私有 DNS 时不告警、行为不变。
 - **异常节点容错**：坏条目（null / 非对象 / 无名）过滤，同名节点加后缀保留，与策略组撞名加前缀，`proxy-providers` 型订阅明确报错不支持。
 - **规则顺序**：AI 规则前置于 Google 之前；补全量 `cn` 规则集直连，`google.cn` / `googleapis.cn` 例外走 Google 组；所有 IP 类规则加 `no-resolve`。
 - **FCM 默认走代理**：推送组 `default-selected` 为「默认代理」，直连仍可手动切回。
@@ -56,7 +57,7 @@ Bettbox 覆写脚本直链：
 https://raw.githubusercontent.com/DlX-MLBB/seal-concord/main/seal-bettbox.js
 ```
 
-与 Concord 版同一套加固（DNS 全加密、私有 DNS 只留加密、降级告警、fake-ip 补漏、防误杀、UDP 守卫等全保留），差异仅为 Bettbox / mihomo 内核适配：
+与 Concord 版同一套加固（DNS 全加密、私有 DNS 优先加密 + 明文私有自动兜底、降级告警、fake-ip 补漏、防误杀、UDP 守卫等全保留），差异仅为 Bettbox / mihomo 内核适配：
 
 - **smart → url-test**：Bettbox 内核不支持 smart 组类型，智能选择组改为 url-test（interval / tolerance / lazy 参数保留，组名改为「自动选择」）；建议在客户端开启「智能接管」补位。
 - **图形开关**：脚本内开关映射为 Bettbox 图形开关（分「策略组 / 其他设置」两区，默认值与 Concord 版一致）；按 URL 更新开关值保留，改名或删脚本重导入会丢失。
