@@ -1,9 +1,6 @@
 # SEAL — Secure Encrypted Anti-Leak
 
-订阅覆写脚本，单文件、不分平台。仓库含两个版本：
-
-- `seal-concord.js` — FlClash（Concord 内核）版；
-- `seal-bettbox.js` — Bettbox（mihomo 内核）版，见文末「Bettbox 版」一节。
+FlClash（Concord 内核）订阅覆写脚本，单文件、不分平台：`seal-concord.js`。
 
 基于 [AIsouler/MyClash](https://github.com/AIsouler/MyClash) 的
 [concordScript.js](https://raw.githubusercontent.com/AIsouler/MyClash/main/Script/concordScript.js)
@@ -48,30 +45,6 @@ https://raw.githubusercontent.com/DlX-MLBB/seal-concord/main/seal-concord.js
 - 「追加系统 DNS」保持关闭；
 - 「信任订阅入站」保持关闭；
 - 导入后重启内核，查看仪表盘告警预览，确认 FCM 组选中的是「默认代理」。
-
-## Bettbox 版（`seal-bettbox.js`）
-
-Bettbox 覆写脚本直链：
-
-```
-https://raw.githubusercontent.com/DlX-MLBB/seal-concord/main/seal-bettbox.js
-```
-
-与 Concord 版同一套加固（DNS 全加密、私有 DNS 优先加密 + 明文私有自动兜底、降级告警、fake-ip 补漏、防误杀、UDP 守卫等全保留），差异仅为 Bettbox / mihomo 内核适配：
-
-- **smart → url-test**：Bettbox 内核不支持 smart 组类型，智能选择组改为 url-test（interval / tolerance / lazy 参数保留，组名改为「自动选择」）；建议在客户端开启「智能接管」补位。
-- **图形开关**：脚本内开关映射为 Bettbox 图形开关（分「策略组 / 其他设置」两区，默认值与 Concord 版一致）；按 URL 更新开关值保留，改名或删脚本重导入会丢失。
-- **path-in-bundle**：bett-rules 规则集补内置路径，离线时可用客户端内置规则兜底。
-- **x-node 保护**：节点库节点（带 `x-node` 标记）豁免过滤、字段原样保留，不会被脚本吞掉。
-- `proxy-providers` 型订阅仍明确报错不支持（Bettbox 自定义脚本不展开 providers），可用节点库节点替代。
-
-导入手动项（脚本值会被 Bettbox Patch 覆盖，必须在客户端设置里改）：
-
-- 关闭 allow-lan；
-- 开启 find-process-mode（Emby 进程规则依赖）；
-- 开启「智能接管」。
-
-Bettbox 版已通过本地 mock 验证，**尚未真机验证**。
 
 ## 说明
 
